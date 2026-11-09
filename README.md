@@ -60,6 +60,9 @@ flowchart TD
 1. Download or clone this repository and locate [`workflow.json`](workflow.json).
 2. Open your n8n workspace (Self-Hosted Docker or n8n Cloud).
 3. Navigate to **Workflows ➔ Import from File** and select `workflow.json`.
+4. Attach your Telegram, Google Sheets and SMTP credentials to the corresponding nodes.
+5. To enable the Dead-Letter Queue branch, open **Workflow Settings ➔ Error Workflow** and select this same workflow (the Error Trigger only fires for the workflow configured there).
+6. Activate the workflow. Deduplication state is kept in workflow static data, which n8n persists only for production (active) executions, not manual test runs.
 
 ### Step 2: Configure Environment Variables
 This workflow uses zero hardcoded secrets. Set the following environment variables or configure credentials via standard n8n credential managers:
@@ -120,6 +123,17 @@ curl -X POST "http://localhost:5678/webhook/b2b-lead-intake" \
 A standalone Python test runner is included to verify the logic and edge-case handling offline:
 ```bash
 python test_webhook_simulator.py
+```
+
+Automated tests (no n8n instance, network or credentials needed):
+
+```bash
+# workflow.json structure, Code-node logic and a dry run of the whole graph (Node.js 18+)
+node --test
+
+# Python simulator
+pip install -r requirements-dev.txt
+pytest
 ```
 
 ---

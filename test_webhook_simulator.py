@@ -12,14 +12,24 @@ Test Cases:
 import sys
 import json
 import re
-from datetime import datetime
+import time
+from typing import Dict, Optional
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 
-def simulate_pipeline_logic(payload: dict) -> dict:
-    """Simulates the exact JavaScript code and condition logic from the n8n workflow."""
+DEDUP_WINDOW_SECONDS = 24 * 60 * 60
+
+
+def simulate_pipeline_logic(payload: dict, seen: Optional[Dict[str, float]] = None, now: Optional[float] = None) -> dict:
+    """Mirrors the Code/If node logic of workflow.json.
+
+    `seen` plays the role of the workflow static data (lead signature -> first-seen
+    timestamp); pass the same dict across calls to get the 24-hour deduplication.
+    """
+    seen = {} if seen is None else seen
+    now = time.time() if now is None else now
     name = str(payload.get("name", "")).strip()
     email = str(payload.get("email", "")).strip().lower()
     phone = str(payload.get("phone", "")).strip()
@@ -34,7 +44,7 @@ def simulate_pipeline_logic(payload: dict) -> dict:
     is_valid = len(name) >= 2 and is_email_valid and is_phone_valid
     
     if not is_valid:
-        error_msg = "Name missing" if len(name) < 2 else ("Invalid email format" if not is_email_valid else "Phone incomplete")
+        error_msg = "Name missing or too short" if len(name) < 2 else ("Invalid email format" if not is_email_valid else "Phone number incomplete")
         return {
             "http_status": 400,
             "error_code": "VALIDATION_FAILED",
@@ -44,7 +54,11 @@ def simulate_pipeline_logic(payload: dict) -> dict:
         
     # 2. Deduplication logic
     lead_sig = f"{email}_{clean_digits}"
-    is_duplicate = payload.get("is_test_duplicate", False) or "duplicate" in email
+    for sig in [s for s, ts in seen.items() if now - ts > DEDUP_WINDOW_SECONDS]:
+        del seen[sig]
+    is_duplicate = payload.get("is_test_duplicate") is True or lead_sig in seen
+    if not is_duplicate:
+        seen[lead_sig] = now
     
     if is_duplicate:
         return {

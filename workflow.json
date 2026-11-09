@@ -19,7 +19,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst name = (body.name || '').trim();\nconst email = (body.email || '').trim().toLowerCase();\nconst phone = (body.phone || '').trim();\nconst company = (body.company || '').trim();\nconst message = (body.message || '').trim();\nconst source = (body.source || 'Website Contact Form').trim();\n\n// 1. Email validation (RFC compliant basic regex)\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst isEmailValid = emailRegex.test(email);\n\n// 2. Phone normalization (E.164 sanitization: minimum 7 digits)\nconst phoneDigits = phone.replace(/\\D/g, '');\nconst isPhoneValid = phoneDigits.length >= 7;\n\n// 3. Overall validity\nconst isValid = name.length >= 2 && isEmailValid && isPhoneValid;\n\nreturn [{\n  json: {\n    raw: body,\n    name: name || 'Anonymous',\n    email,\n    phone,\n    company: company || 'Not Specified',\n    message: message || 'No message provided',\n    source,\n    isEmailValid,\n    isPhoneValid,\n    isValid,\n    validationError: !isValid ? (!name ? 'Name missing' : (!isEmailValid ? 'Invalid email format' : 'Phone number incomplete')) : null,\n    receivedAt: new Date().toISOString()\n  }\n}];"
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\n// Coerce every field to a trimmed string: form tools often send phone numbers as JSON numbers.\nconst str = (v) => (v === undefined || v === null ? '' : String(v)).trim();\nconst mdEscape = (s) => s.replace(/([_*`\\[])/g, '\\\\$1');\nconst htmlEscape = (s) => s.replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n\nconst name = str(body.name);\nconst email = str(body.email).toLowerCase();\nconst phone = str(body.phone);\nconst company = str(body.company) || 'Not Specified';\nconst message = str(body.message) || 'No message provided';\nconst source = str(body.source) || 'Website Contact Form';\n\n// 1. Email validation (basic RFC-style check)\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst isEmailValid = emailRegex.test(email);\n\n// 2. Phone normalization (digits only, minimum 7)\nconst phoneDigits = phone.replace(/\\D/g, '');\nconst isPhoneValid = phoneDigits.length >= 7;\n\n// 3. Overall validity\nconst isNameValid = name.length >= 2;\nconst isValid = isNameValid && isEmailValid && isPhoneValid;\n\nlet validationError = null;\nif (!isNameValid) validationError = 'Name missing or too short';\nelse if (!isEmailValid) validationError = 'Invalid email format';\nelse if (!isPhoneValid) validationError = 'Phone number incomplete';\n\n// Escaped copies for Telegram Markdown messages and the HTML auto-reply,\n// so user input cannot break message formatting or inject markup.\nconst display = {\n  name: name || 'Anonymous',\n  email: email || 'N/A',\n  phone: phone || 'N/A',\n  company,\n  message,\n  source,\n  validationError: validationError || ''\n};\nconst escapeAll = (fn) => Object.fromEntries(Object.entries(display).map(([k, v]) => [k, fn(v)]));\n\nreturn [{\n  json: {\n    raw: body,\n    name: name || 'Anonymous',\n    email,\n    phone,\n    phoneDigits,\n    company,\n    message,\n    source,\n    isEmailValid,\n    isPhoneValid,\n    isValid,\n    validationError,\n    receivedAt: new Date().toISOString(),\n    md: escapeAll(mdEscape),\n    html: escapeAll(htmlEscape)\n  }\n}];"
       },
       "id": "1a3b5c7d-0002-4000-8000-000000000002",
       "name": "Code: Validate & Sanitize",
@@ -44,7 +44,7 @@
       "id": "1a3b5c7d-0003-4000-8000-000000000003",
       "name": "If: Is Lead Valid?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 1,
       "position": [
         640,
         300
@@ -53,7 +53,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"status\": \"error\",\n  \"error_code\": \"VALIDATION_FAILED\",\n  \"message\": \"{{ $json.validationError }}\",\n  \"received_at\": \"{{ $json.receivedAt }}\"\n}",
+        "responseBody": "={\n  \"status\": \"error\",\n  \"error_code\": \"VALIDATION_FAILED\",\n  \"message\": {{ JSON.stringify($json.validationError) }},\n  \"received_at\": {{ JSON.stringify($json.receivedAt) }}\n}",
         "options": {
           "responseCode": 400
         }
@@ -70,7 +70,7 @@
     {
       "parameters": {
         "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID || '-100123456789' }}",
-        "text": "=⚠️ *Invalid Inbound Lead Submission!*\n\n*Error:* {{ $json.validationError }}\n*Name:* {{ $json.name }}\n*Email:* {{ $json.email || 'N/A' }}\n*Phone:* {{ $json.phone || 'N/A' }}\n*Source:* {{ $json.source }}\n*Timestamp:* {{ $json.receivedAt }}",
+        "text": "=⚠️ *Invalid Inbound Lead Submission!*\n\n*Error:* {{ $json.md.validationError }}\n*Name:* {{ $json.md.name }}\n*Email:* {{ $json.md.email }}\n*Phone:* {{ $json.md.phone }}\n*Source:* {{ $json.md.source }}\n*Timestamp:* {{ $json.receivedAt }}",
         "additionalFields": {
           "parse_mode": "Markdown"
         }
@@ -86,7 +86,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const item = $input.first().json;\n\n// Generate deterministic lead signature (email + normalized phone)\nconst cleanPhone = item.phone.replace(/\\D/g, '');\nconst signature = `${item.email}_${cleanPhone}`;\n\n// Check duplicate simulation flag or simulate matching cache\nconst isDuplicate = item.raw && (item.raw.is_test_duplicate === true || item.email.includes('duplicate'));\n\nreturn [{\n  json: {\n    ...item,\n    leadSignature: signature,\n    isDuplicate,\n    duplicateNote: isDuplicate ? 'Lead already submitted within last 24h window' : null\n  }\n}];"
+        "jsCode": "const item = $input.first().json;\nconst WINDOW_MS = 24 * 60 * 60 * 1000;\n\n// Deterministic lead signature (email + normalized phone digits)\nconst signature = `${item.email}_${item.phoneDigits}`;\n\n// Signatures seen in the last 24h live in workflow static data\n// (n8n persists it for production executions of an active workflow).\nconst store = $getWorkflowStaticData('global');\nconst seen = store.leadSignatures || {};\nconst now = Date.now();\nfor (const [sig, ts] of Object.entries(seen)) {\n  if (now - ts > WINDOW_MS) delete seen[sig];\n}\n\n// `is_test_duplicate: true` in the payload forces the duplicate branch for demos.\nconst forced = Boolean(item.raw && item.raw.is_test_duplicate === true);\nconst isDuplicate = forced || Object.prototype.hasOwnProperty.call(seen, signature);\nif (!isDuplicate) seen[signature] = now;\nstore.leadSignatures = seen;\n\nreturn [{\n  json: {\n    ...item,\n    leadSignature: signature,\n    isDuplicate,\n    duplicateNote: isDuplicate ? 'Lead already submitted within last 24h window' : null\n  }\n}];"
       },
       "id": "1a3b5c7d-0006-4000-8000-000000000006",
       "name": "Code: Deduplication Lookup",
@@ -111,7 +111,7 @@
       "id": "1a3b5c7d-0007-4000-8000-000000000007",
       "name": "If: Is Duplicate?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 1,
       "position": [
         1100,
         220
@@ -120,7 +120,7 @@
     {
       "parameters": {
         "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID || '-100123456789' }}",
-        "text": "=🔁 *Duplicate Lead Submission Detected!*\n\n*Client:* {{ $json.name }}\n*Company:* {{ $json.company }}\n*Phone:* {{ $json.phone }}\n*Email:* {{ $json.email }}\n*Message:* {{ $json.message }}\n\nℹ️ _Repeat request logged. Redundant CRM row skipped to preserve data hygiene._",
+        "text": "=🔁 *Duplicate Lead Submission Detected!*\n\n*Client:* {{ $json.md.name }}\n*Company:* {{ $json.md.company }}\n*Phone:* {{ $json.md.phone }}\n*Email:* {{ $json.md.email }}\n*Message:* {{ $json.md.message }}\n\nℹ️ _Repeat request logged. Redundant CRM row skipped to preserve data hygiene._",
         "additionalFields": {
           "parse_mode": "Markdown"
         }
@@ -137,7 +137,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"status\": \"success\",\n  \"message\": \"Thank you! Your request was received and assigned to your account executive.\",\n  \"is_repeat\": true,\n  \"received_at\": \"{{ $json.receivedAt }}\"\n}",
+        "responseBody": "={\n  \"status\": \"success\",\n  \"message\": \"Thank you! Your request was received and assigned to your account executive.\",\n  \"is_repeat\": true,\n  \"received_at\": {{ JSON.stringify($json.receivedAt) }}\n}",
         "options": {
           "responseCode": 200
         }
@@ -154,8 +154,16 @@
     {
       "parameters": {
         "operation": "append",
-        "documentId": "={{ $env.GOOGLE_SHEETS_CRM_ID || '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms' }}",
-        "sheetName": "Inbound Leads",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEETS_CRM_ID || '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms' }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Inbound Leads",
+          "mode": "name"
+        },
         "columns": {
           "mappingMode": "defineBelow",
           "value": {
@@ -183,7 +191,7 @@
     {
       "parameters": {
         "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID || '-100123456789' }}",
-        "text": "=🔥 *New Qualified Inbound Lead!*\n\n👤 *Client:* {{ $json.name }}\n🏢 *Company:* {{ $json.company }}\n📱 *Phone:* `{{ $json.phone }}`\n📧 *Email:* `{{ $json.email }}`\n🌐 *Source:* {{ $json.source }}\n\n💬 *Message:* _{{ $json.message }}_\n\n✅ _Lead successfully appended to Google Sheets CRM._",
+        "text": "=🔥 *New Qualified Inbound Lead!*\n\n👤 *Client:* {{ $('Code: Deduplication Lookup').item.json.md.name }}\n🏢 *Company:* {{ $('Code: Deduplication Lookup').item.json.md.company }}\n📱 *Phone:* {{ $('Code: Deduplication Lookup').item.json.md.phone }}\n📧 *Email:* {{ $('Code: Deduplication Lookup').item.json.md.email }}\n🌐 *Source:* {{ $('Code: Deduplication Lookup').item.json.md.source }}\n\n💬 *Message:* {{ $('Code: Deduplication Lookup').item.json.md.message }}\n\n✅ _Lead successfully appended to Google Sheets CRM._",
         "additionalFields": {
           "parse_mode": "Markdown"
         }
@@ -200,9 +208,9 @@
     {
       "parameters": {
         "fromEmail": "={{ $env.SMTP_FROM_EMAIL || 'support@company.com' }}",
-        "toEmail": "={{ $json.email }}",
-        "subject": "=We received your inquiry — {{ $json.company }}",
-        "html": "=<p>Hello <strong>{{ $json.name }}</strong>,</p><p>Thank you for reaching out. We have received your inquiry and assigned it to a dedicated account executive.</p><p><strong>Inquiry Details:</strong><br/>Company: {{ $json.company }}<br/>Phone: {{ $json.phone }}<br/>Your Note: {{ $json.message }}</p><p>A team member will follow up with you within 15 minutes during regular business hours.</p><p>Best regards,<br/>Client Success Team</p>"
+        "toEmail": "={{ $('Code: Deduplication Lookup').item.json.email }}",
+        "subject": "=We received your inquiry — {{ $('Code: Deduplication Lookup').item.json.company }}",
+        "html": "=<p>Hello <strong>{{ $('Code: Deduplication Lookup').item.json.html.name }}</strong>,</p><p>Thank you for reaching out. We have received your inquiry and assigned it to a dedicated account executive.</p><p><strong>Inquiry Details:</strong><br/>Company: {{ $('Code: Deduplication Lookup').item.json.html.company }}<br/>Phone: {{ $('Code: Deduplication Lookup').item.json.html.phone }}<br/>Your Note: {{ $('Code: Deduplication Lookup').item.json.html.message }}</p><p>A team member will follow up with you within 15 minutes during regular business hours.</p><p>Best regards,<br/>Client Success Team</p>"
       },
       "id": "1a3b5c7d-0012-4000-8000-000000000012",
       "name": "Email: Client Confirmation Auto-reply",
@@ -216,7 +224,7 @@
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={\n  \"status\": \"success\",\n  \"message\": \"Lead verified, registered in CRM, and queued for sales outreach.\",\n  \"lead_id\": \"{{ $json.leadSignature }}\",\n  \"received_at\": \"{{ $json.receivedAt }}\"\n}",
+        "responseBody": "={\n  \"status\": \"success\",\n  \"message\": \"Lead verified, registered in CRM, and queued for sales outreach.\",\n  \"lead_id\": {{ JSON.stringify($('Code: Deduplication Lookup').item.json.leadSignature) }},\n  \"received_at\": {{ JSON.stringify($('Code: Deduplication Lookup').item.json.receivedAt) }}\n}",
         "options": {
           "responseCode": 200
         }
@@ -244,10 +252,8 @@
     {
       "parameters": {
         "chatId": "={{ $env.TELEGRAM_DEVOPS_CHAT_ID || '-100987654321' }}",
-        "text": "=🚨 *Critical Pipeline Alert (n8n DLQ)!*\n\n*Workflow:* {{ $workflow.name }}\n*Execution ID:* `{{ $execution.id }}`\n*Failing Node:* `{{ $execution.error.node.name }}`\n*Error Message:* `{{ $execution.error.message }}`\n\n⏰ *Timestamp:* {{ new Date().toISOString() }}",
-        "additionalFields": {
-          "parse_mode": "Markdown"
-        }
+        "text": "=🚨 Critical Pipeline Alert (n8n DLQ)\n\nWorkflow: {{ $json.workflow.name }}\nExecution ID: {{ $json.execution.id }}\nFailing Node: {{ $json.execution.lastNodeExecuted }}\nError Message: {{ $json.execution.error.message }}\n\nTimestamp: {{ new Date().toISOString() }}",
+        "additionalFields": {}
       },
       "id": "1a3b5c7d-0015-4000-8000-000000000015",
       "name": "Telegram: Alert DevOps DLQ",
