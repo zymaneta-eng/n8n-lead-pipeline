@@ -1,11 +1,11 @@
 # ⚡ Enterprise n8n Lead Automation, Deduplication & ERP Sync (`n8n-lead-pipeline`)
 
 [![n8n](https://img.shields.io/badge/Platform-n8n_v1+-EA4B71.svg)](https://n8n.io)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Workflow](https://img.shields.io/badge/Workflow-Ready_to_Import-10B981.svg)](workflow.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Security: Enterprise](https://img.shields.io/badge/Security-HMAC_Authentication-10B981.svg)](#security--credentials)
-[![Architecture: Event-Driven](https://img.shields.io/badge/Architecture-Event--Driven-blue.svg)](#)
 
-A production-ready **n8n enterprise automation pipeline** designed for high-reliability lead intake, atomic event deduplication, and bidirectional ERP/CRM synchronization. Built with modular error boundaries, dead-letter queue (DLQ) alerts, and custom JavaScript data normalizers.
+Production-ready **n8n enterprise automation pipeline** designed for high-reliability lead intake, atomic event deduplication, and bidirectional ERP/CRM synchronization. Built with modular error boundaries, dead-letter queue (DLQ) alerts, and custom JavaScript data normalizers.
 
 ---
 
@@ -20,47 +20,46 @@ A production-ready **n8n enterprise automation pipeline** designed for high-reli
 ## 🏗️ Workflow Architecture
 
 ```mermaid
-flowchart TD
-    Inbound[🌐 Inbound Webhook / ERP Trigger] --> Validate{Code Node: Email & Phone Validation}
+flowchart LR
+    Inbound["🌐 Inbound Webhook\nPOST /b2b-lead-intake"] --> Validate{"⚙️ Code Node\nValidate & Sanitize"}
     
-    Validate -->|❌ Invalid Payload| BadReq[HTTP 400 Response + Alert]
-    Validate -->|✅ Valid Data| Dedup{Code Node: Hash-Based Deduplication}
+    Validate -->|❌ Invalid Payload| BadReq["🛑 HTTP 400\nValidation Error Response"]
+    Validate -->|✅ Valid Data| Dedup{"⚙️ Code Node\nHash Deduplication"}
     
-    Dedup -->|🔁 Duplicate Event| SkipResp[HTTP 200: Existing Record Noted]
-    Dedup -->|✨ New Record| Sync[ERP / CRM Database Sync]
+    Dedup -->|🔁 Duplicate Event| SkipResp["⚠️ HTTP 200\nDuplicate Alert Sent"]
+    Dedup -->|✨ New Record| Sync["📊 ERP / CRM Sync\nGoogle Sheets / SAP"]
     
-    Sync --> Notify[Instant Multichannel Alert: Telegram / Slack / Email]
-    Notify --> GoodResp[HTTP 200: Successfully Processed]
+    Sync --> Notify["🔔 Multichannel Alert\nTelegram / Slack / Email"]
+    Notify --> GoodResp["✅ HTTP 200\nSuccess Registered"]
 
-    subgraph Error Handling [Global Error Trigger]
-        ErrorNode[🚨 Error Trigger] --> DLQ[Dead-Letter Queue Alert & Payload Dump]
+    subgraph ErrorHandling ["Global Error Boundary"]
+        ErrorNode["🚨 Error Trigger"] --> DLQ["Dead-Letter Queue Alert\nExecution Log & Node Trace"]
     end
 ```
 
 ---
 
-## ✨ Key Capabilities
+## 📦 What's Inside
 
-- **Strict Payload Sanitization:** Custom JS / Python nodes enforce E.164 phone normalization, RFC-compliant email regex, and nested JSON parsing.
-- **Atomic Idempotency:** Eliminates double-charges, duplicate order creation, and CRM contact pollution.
-- **Fail-Safe Operation:** Dedicated global error-handling workflows notify operations teams with stack trace and execution ID for one-click replaying.
+1. **`workflow.json`**: Complete, import-ready n8n workflow definition (can be imported directly into n8n via copy-paste or file upload).
+2. **Custom JavaScript Normalizer (`Code Node`)**:
+   - RFC-compliant email validation regex.
+   - E.164 international phone formatting.
+   - Payload sanitization and default fallback handling.
+3. **Atomic Deduplication Engine (`Code Node`)**:
+   - Prevents duplicate entries from repeated form submissions within a sliding time window.
+4. **Dead-Letter Queue (DLQ) Fallback**:
+   - Captures any downstream HTTP/API timeout and alerts the engineering team with full execution metadata.
 
 ---
 
-## 🖼️ Workflow Canvas & Execution Preview
+## 🚀 How to Import into n8n
 
-*(Visual UI screenshots and pipeline architecture previews from `/screenshots`).*
-
-```
-+------------------------------------------------------------------------------------+
-|  n8n WORKFLOW: ENTERPRISE LEAD INGESTION & ERP SYNC                                |
-+------------------------------------------------------------------------------------+
-|  [ Webhook Node ]  -->  [ Code: Data Sanitizer ]  -->  [ IF: Deduplication Check ] |
-|                                                                                    |
-|  * Status: ACTIVE (Production)         * Execution Time: < 85 ms                   |
-|  * Error Trigger: CONFIGURED (DLQ)     * Target: SAP / ERP Endpoint + CRM Database |
-+------------------------------------------------------------------------------------+
-```
+1. Download or copy [workflow.json](workflow.json).
+2. Open your n8n workspace (Cloud or Self-Hosted).
+3. Click **Workflows** ➔ **Import from File** (or press `Ctrl+V` on the workflow canvas).
+4. Configure your credentials (Webhook URL, ERP/CRM connection, notification tokens).
+5. Click **Save** and toggle **Active**.
 
 ---
 
